@@ -86,7 +86,7 @@ RUN curl -fsSL https://deb.nodesource.com/setup_24.x | bash - \
     && npm install -g typescript ts-node \
     && npm cache clean --force
 
-# shell增强： 补全 (bash-completion) 
+# shell 增强: 补全 (bash-completion) 与彩色目录/Git 提示符
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends bash-completion \
@@ -102,7 +102,18 @@ RUN apt-get update \
         '        . /etc/bash_completion' \
         '    fi' \
         'fi' \
-        >> /etc/bash.bashrc
+        >> /etc/bash.bashrc \
+    && printf '%s\n' \
+        '' \
+        '# 使用 Git 自带的提示符函数显示分支和状态, 无需额外美化工具或特殊字体' \
+        'if [ -n "${BASH_VERSION:-}" ] && [ -r /usr/lib/git-core/git-sh-prompt ]; then' \
+        '    . /usr/lib/git-core/git-sh-prompt' \
+        '    PS1='"'"'\[\e[1;32m\]\u@\h\[\e[0m\]:\[\e[1;34m\]\w\[\e[0m\]\[\e[1;33m\]$(__git_ps1 " (%s)")\[\e[0m\]\$ '"'"'' \
+        '    GIT_PS1_SHOWDIRTYSTATE=1' \
+        '    GIT_PS1_SHOWSTASHSTATE=1' \
+        '    GIT_PS1_SHOWUNTRACKEDFILES=1' \
+        'fi' \
+        >> /root/.bashrc
 
 # AI工具
 
