@@ -1,5 +1,24 @@
-# 以 GHCR 预构建镜像为基础 只叠加自定义 entrypoint 不重复构建完整镜像
+# 以 GHCR 预构建镜像为基础, 叠加自定义工具与 entrypoint, 不重复构建完整镜像
 FROM ghcr.io/xyzensun/devbox-linux:latest
+
+# 网络工具 EasyTier: 预装 core 与 cli 但不随容器启动 需要时用 devbox easytier start 拉起
+# 版本固定便于镜像可复现 升级时改这个 ARG
+# 配置文件不预置 由使用者自行编写 /root/easytier/config/config.toml 避免网络密钥进入镜像层
+ARG EASYTIER_VERSION=2.6.4
+# EASYTIER_AUTO_RUN 设为 true/1/yes/on 时 entrypoint 启动即自动拉起 (devbox easytier restart 幂等)
+ENV EASYTIER_AUTO_RUN=false
+RUN set -eux; \
+    arch="$(dpkg --print-architecture)"; \
+    case "$arch" in \
+        amd64) easytier_asset="x86_64" ;; \
+        arm64) easytier_asset="aarch64" ;; \
+        *) echo "不支持的架构: $arch" >&2; exit 1 ;; \
+    esac; \
+    wget -q -O /tmp/easytier.zip "https://github.com/EasyTier/EasyTier/releases/download/v${EASYTIER_VERSION}/easytier-linux-${easytier_asset}-v${EASYTIER_VERSION}.zip"; \
+    unzip -q -o /tmp/easytier.zip -d /tmp/easytier; \
+    install -m 0755 "/tmp/easytier/easytier-linux-${easytier_asset}/easytier-core" /usr/local/bin/; \
+    install -m 0755 "/tmp/easytier/easytier-linux-${easytier_asset}/easytier-cli" /usr/local/bin/; \
+    rm -rf /tmp/easytier /tmp/easytier.zip
 
 # crane 直接访问镜像仓库, 无需 Docker daemon; 只安装 crane, 不带其他工具
 RUN set -eux; \
@@ -27,6 +46,8 @@ RUN echo 'wireshark-common wireshark-common/install-setuid boolean false' | debc
 # 由自定义脚本在执行完机器特有逻辑后委托原 entrypoint
 COPY custom.entrypoint.sh /usr/local/bin/custom-entrypoint.sh
 RUN chmod +x /usr/local/bin/custom-entrypoint.sh
+
+EXPOSE 10010/tcp 10010/udp
 
 # 覆盖基础镜像的 CMD 改为启动自定义 entrypoint
 CMD ["/usr/local/bin/custom-entrypoint.sh"]

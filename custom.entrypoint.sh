@@ -19,5 +19,14 @@ printf '%s\n' \
     '' \
     >> /etc/motd
 
+# --- easytier 自动启动 (EASYTIER_AUTO_RUN=true/1/yes/on 时开启) ---
+# 与 pi-web 同一策略: 容器无 systemd, 启动即拉起常驻; restart 幂等安全
+# 配置由使用者自行编写, 未写配置时 start 会直接报错退出, 这里只告警不阻断 sshd
+case "$(printf '%s' "${EASYTIER_AUTO_RUN:-0}" | tr '[:upper:]' '[:lower:]')" in
+    true|1|yes|on)
+        devbox easytier restart || echo "[devbox] 警告: easytier 自动启动失败, 可稍后手动执行: devbox easytier start" >&2
+        ;;
+esac
+
 # --- 委托原镜像 entrypoint (恢复 /root 环境变量桥接 启动 sshd) ---
 exec /usr/local/bin/entrypoint.sh
