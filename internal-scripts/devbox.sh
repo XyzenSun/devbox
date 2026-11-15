@@ -11,13 +11,15 @@ PI_WEB_PORT="${PI_WEB_PORT:-10001}"
 ET_HOME="/root/easytier"
 ET_CONFIG="${ET_HOME}/config/config.toml"
 ET_PID_FILE="${ET_HOME}/run/easytier-core.pid"
-ET_LOG="${ET_HOME}/logs/easytier-core.log"
-# 控制台日志级别, 排查连接问题时改成 warn 或 info
+# EasyTier 原生文件日志: 当前文件固定为 easytier.log, 轮转后为 .1/.2
+ET_LOG_DIR="${ET_HOME}/logs"
+ET_LOG="${ET_LOG_DIR}/easytier.log"
+# 文件日志级别, 排查连接问题时改成 warn 或 info
 ET_LOG_LEVEL="error"
-# 日志轮转: 容器里既没有 cron 也没有 logrotate, 只在 start 前按大小检查一次, 运行期间不轮转,
-# 因此单个文件最大是 ET_LOG_MAX_SIZE 再加上一次运行新增的量
-ET_LOG_MAX_SIZE=$((5 * 1024 * 1024))
-ET_LOG_ARCHIVE_COUNT=3
+# 原生轮转参数: 单文件 10MiB, 备份 2 份, 加当前文件共 3 份, 总占用约 30MiB
+# 注意 2.6.4 的 --file-log-count 只计备份数, 不含当前文件
+ET_LOG_MAX_SIZE_MB=10
+ET_LOG_BACKUP_COUNT=2
 
 # 解析实际二进制路径, pgrep 按完整命令行匹配, 避免按进程名误杀无关程序
 PI_BIN="$(command -v pi 2>/dev/null || true)"
@@ -35,7 +37,7 @@ usage() {
   pi-web status   查看 pi-web 运行状态
   pi-kill         一键清理所有 pi 进程 (含 pi-web 里运行的会话, 不影响 pi-web 服务本身)
 
-  easytier start    后台启动 easytier-core (nohup, 日志追加到 /root/easytier/logs/easytier-core.log)
+  easytier start    后台启动 easytier-core (原生日志 /root/easytier/logs/easytier.log, error 级, 10MiB x 3 自动轮转)
   easytier stop     停止 easytier-core (SIGTERM, 最多等 8 秒后强杀)
   easytier restart  重启 easytier-core
   easytier kill     强制结束 easytier-core (SIGKILL)
@@ -156,26 +158,9 @@ et_status() {
     fi
 }
 
-# 按大小轮转 nohup 捕获的日志: 超过 ET_LOG_MAX_SIZE 就把存量顺次后移归档, 只保留 ET_LOG_ARCHIVE_COUNT 份
-# 不用 easytier 自带的 --file-log-level: 它内部是 BufWriter 且没有周期性 flush, 进程退出时缓冲里
-# 剩余的日志会永久丢失, 而 nohup 重定向是内核直接写文件, 实时且最后一条也不丢
-rotate_log() {
-    [ -f "$ET_LOG" ] || return 0
-    et_log_size="$(wc -c <"$ET_LOG" 2>/dev/null | tr -d '[:space:]')"
-    if [ -z "$et_log_size" ] || [ "$et_log_size" -le "$ET_LOG_MAX_SIZE" ]; then
-        return 0
-    fi
-    # 从最旧一份开始清, 再逐级后移, 空出 .1 给当前日志
-    rm -f "${ET_LOG}.${ET_LOG_ARCHIVE_COUNT}"
-    et_archive_no=$((ET_LOG_ARCHIVE_COUNT - 1))
-    while [ "$et_archive_no" -ge 1 ]; do
-        if [ -f "${ET_LOG}.${et_archive_no}" ]; then
-            mv -f "${ET_LOG}.${et_archive_no}" "${ET_LOG}.$((et_archive_no + 1))"
-        fi
-        et_archive_no=$((et_archive_no - 1))
-    done
-    mv -f "$ET_LOG" "${ET_LOG}.1"
-}
+# 旧版把控制台输出重定向到 easytier-core.log, 只在 start 前轮转一次, 运行期间无限增长, 实测可累积到 GiB 级.
+# 现改用 EasyTier 原生文件日志, 进程在运行期间按大小与日期自动轮转, 磁盘占用有上界.
+# 代价: 原生日志走 BufWriter 且无周期 flush, 异常退出时缓冲尾部的少量日志会丢; error 级日志量小, 可接受.
 
 et_start() {
     if [ -z "$ET_BIN" ]; then
@@ -191,19 +176,31 @@ et_start() {
         echo "easytier 已在运行, 如需重启请用: devbox easytier restart"
         return 0
     fi
-    mkdir -p "${ET_HOME}/logs" "${ET_HOME}/run"
-    rotate_log
-    # 日志是追加式的, 每次启动插入分隔行便于定位本次运行的起点
-    printf '===== %s 启动 =====\n' "$(date '+%F %T')" >>"$ET_LOG"
-    # nohup 脱离 SSH 会话的 SIGHUP; 容器无 systemd 故以此方式常驻
-    nohup "$ET_BIN" -c "$ET_CONFIG" --console-log-level "$ET_LOG_LEVEL" >>"$ET_LOG" 2>&1 &
+    mkdir -p "$ET_LOG_DIR" "${ET_HOME}/run"
+    # 原生日志在首次写入时才创建文件, 先建空文件让 easytier log 在无错误期间也能立即使用
+    touch "$ET_LOG"
+    # 旧版重定向日志无大小上限, 属于用户数据不自动删, 提示使用者自行清理
+    if [ -f "${ET_LOG_DIR}/easytier-core.log" ]; then
+        echo "提示: 检测到旧版日志 ${ET_LOG_DIR}/easytier-core.log (无大小上限), 确认不再需要后可删除" >&2
+    fi
+    # RUST_LOG 会覆盖 file-log-level, 清掉避免外部环境改变日志级别
+    unset RUST_LOG 2>/dev/null || true
+    # 控制台输出关闭, 日志只走原生文件通道, 由 EasyTier 在运行期间自动轮转
+    nohup "$ET_BIN" -c "$ET_CONFIG" \
+        --console-log-level off \
+        --file-log-level "$ET_LOG_LEVEL" \
+        --file-log-dir "$ET_LOG_DIR" \
+        --file-log-size "$ET_LOG_MAX_SIZE_MB" \
+        --file-log-count "$ET_LOG_BACKUP_COUNT" \
+        >/dev/null 2>&1 &
     et_start_pid=$!
     printf '%s\n' "$et_start_pid" >"$ET_PID_FILE"
-    # 配置文件写错时 core 会立即退出, 所以启动后观察几秒: 秒退即判失败, 并把日志尾部抛给使用者
+    # 配置文件写错时 core 会立即退出, 所以启动后观察几秒: 秒退即判失败
+    # 原生日志有写入缓冲, 失败瞬间文件可能还没有内容, 尾部为空属正常
     waited=0
     while [ "$waited" -lt 3 ]; do
         if ! kill -0 "$et_start_pid" 2>/dev/null; then
-            echo "错误: easytier 启动失败, 最近日志:" >&2
+            echo "错误: easytier 启动失败, 最近日志 (原生日志有缓冲, 可能暂时为空):" >&2
             tail -n 20 "$ET_LOG" >&2 || true
             rm -f "$ET_PID_FILE"
             exit 1
@@ -212,7 +209,7 @@ et_start() {
         sleep 1
     done
     echo "easytier 已启动 (PID: ${et_start_pid})"
-    echo "日志: ${ET_LOG}"
+    echo "日志: ${ET_LOG} (error 级, ${ET_LOG_MAX_SIZE_MB}MiB x $((ET_LOG_BACKUP_COUNT + 1)) 自动轮转)"
 }
 
 et_stop() {
@@ -260,7 +257,8 @@ et_log() {
         exit 1
     fi
     # exec 让 Ctrl-C 直接终止 tail 本身, 不留下挂起的 shell
-    exec tail -f "$ET_LOG"
+    # -F 按文件名跟踪, 原生轮转重建同名文件后仍能继续读到新日志
+    exec tail -F "$ET_LOG"
 }
 
 # --- pi 进程一键清理 ---

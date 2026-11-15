@@ -42,10 +42,14 @@ RUN echo 'wireshark-common wireshark-common/install-setuid boolean false' | debc
     && apt-get clean \
     && tshark --version | head -1
 
+# devbox 管理脚本随本仓库修正更新: easytier 日志改走 EasyTier 原生文件日志并在运行期间自动轮转,
+# 修复旧版控制台重定向日志只在 start 前检查大小、运行期间无限增长的问题
+COPY internal-scripts/devbox.sh /usr/local/bin/devbox
+
 # 自定义 entrypoint 装到独立路径 不覆盖原镜像的 /usr/local/bin/entrypoint.sh
 # 由自定义脚本在执行完机器特有逻辑后委托原 entrypoint
 COPY custom.entrypoint.sh /usr/local/bin/custom-entrypoint.sh
-RUN chmod +x /usr/local/bin/custom-entrypoint.sh
+RUN chmod +x /usr/local/bin/custom-entrypoint.sh /usr/local/bin/devbox
 
 EXPOSE 10010/tcp 10010/udp
 
