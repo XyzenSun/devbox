@@ -13,7 +13,7 @@
 | `docker-compose.local.yml` | 本地构建运行，直接使用仓库里的 `linux.dockerfile` |
 | `docker-compose.ghcr.yml` | 直接运行 GitHub Action 构建推送的 GHCR 镜像，无需本地构建 |
 | `docker-compose.custom.yml` | 以 GHCR 镜像为基础叠加本地自定义扩展运行，适合多机共用同一基础镜像再做少量差异化 |
-| `custom.dockerfile` | 自定义扩展的构建文件，`FROM` GHCR 镜像后安装 EasyTier、crane 与 tshark，并替换入口脚本 |
+| `custom.dockerfile` | 自定义扩展的构建文件，`FROM` GHCR 镜像后安装 EasyTier、crane 与 tshark，并替换 devbox 管理脚本与入口脚本 |
 | `custom.entrypoint.sh` | 自定义入口脚本，执行机器特有逻辑和可选的 EasyTier 自动启动，再委托原镜像的入口脚本 |
 | `internal-scripts/devbox.sh` | 安装为容器内 `devbox` 命令，提供 pi-web 与 easytier 启停、pi 进程一键清理（容器无 systemd） |
 | `.github/workflows/build-push.yaml` | GitHub Action，手动触发，按 mac/linux 两种变体各自构建 amd64/arm64 并推送 `ghcr.io/xyzensun/devbox-{mac,linux}`，tag 为 `latest` 与 7 位 commit sha |
@@ -39,7 +39,7 @@ Linux 与 macOS 基础镜像都预装 herdr 和 tmux。通过 SSH 进入容器�
 
 容器内使用 `devbox` 命令管理服务：`devbox pi-web start` 后台启动 pi-web（日志在 `/root/.pi-web.log`），`devbox pi-web stop` 停止，`devbox pi-kill` 一键清理所有 pi 进程。
 
-仅 custom 镜像预装 EasyTier 组网工具（`easytier-core` 与 `easytier-cli`，默认版本 `2.6.4`），使用 `docker-compose.custom.yml` 运行，但不预置配置也不默认随容器启动。自行编写 `/root/easytier/config/config.toml` 后执行 `devbox easytier start` 拉起，`devbox easytier status` 查看虚拟 IP、监听地址与对等节点，日志在 `/root/easytier/logs/easytier-core.log`（error 级，每次 `start` 前检查大小，超过 5MB 就归档为 `.1`/`.2`/`.3` 并只保留 3 份）。配置放在 `/root` 下跟随 bind 持久化，容器重建不会丢失。custom Compose 中的 `10010/tcp` 与 `10010/udp` 已映射到宿主机，对应配置文件里的 `listeners`，其他节点可直连入站；当前镜像不装 TUN 相关依赖，使用 TUN 模式需自行在 compose 里追加 `/dev/net/tun` 与 `NET_ADMIN`。
+仅 custom 镜像预装 EasyTier 组网工具（`easytier-core` 与 `easytier-cli`，默认版本 `2.6.4`），使用 `docker-compose.custom.yml` 运行，但不预置配置也不默认随容器启动。自行编写 `/root/easytier/config/config.toml` 后执行 `devbox easytier start` 拉起，`devbox easytier status` 查看虚拟 IP、监听地址与对等节点，日志在 `/root/easytier/logs/easytier.log`（error 级，EasyTier 原生轮转：单文件 10MiB、当前文件加 2 份备份共 3 份，运行期间自动轮转，控制台输出已关闭）。配置放在 `/root` 下跟随 bind 持久化，容器重建不会丢失。custom Compose 中的 `10010/tcp` 与 `10010/udp` 已映射到宿主机，对应配置文件里的 `listeners`，其他节点可直连入站；当前镜像不装 TUN 相关依赖，使用 TUN 模式需自行在 compose 里追加 `/dev/net/tun` 与 `NET_ADMIN`。
 
 custom 镜像仍基于 GHCR 的 `devbox-linux:latest`。更新这些基础工具时，先构建并发布新版基础镜像，再执行 `docker compose -f docker-compose.custom.yml build --pull` 和 `docker compose -f docker-compose.custom.yml up -d`，确保 custom 使用新版基础镜像。
 
