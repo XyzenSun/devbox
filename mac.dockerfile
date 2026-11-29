@@ -40,6 +40,19 @@ RUN set -eux; \
     rm -rf "$release_dir"; \
     lazygit --version
 
+# GitHub CLI: 走 GitHub 官方 apt 源, 版本比 Debian 13 自带的 2.46 新且自带 bash 补全
+# keyring 是已 dearmor 的 .gpg, 直接落盘即可, 无需安装 gnupg 再转换
+RUN set -eux; \
+    mkdir -p -m 755 /etc/apt/keyrings; \
+    curl -fsSL -o /etc/apt/keyrings/githubcli-archive-keyring.gpg https://cli.github.com/packages/githubcli-archive-keyring.gpg; \
+    chmod go+r /etc/apt/keyrings/githubcli-archive-keyring.gpg; \
+    printf 'deb [arch=%s signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main\n' "$(dpkg --print-architecture)" > /etc/apt/sources.list.d/github-cli.list; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends gh; \
+    apt-get autoremove -y; \
+    apt-get clean; \
+    gh --version
+
 # Git与SSH配置
 RUN git config --system tag.gpgSign false \
     && git config --system commit.gpgsign false \

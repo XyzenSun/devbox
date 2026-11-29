@@ -1,6 +1,6 @@
 # devbox
 
-容器化开发环境镜像，提供 Go / TypeScript / Python 三语言工具链与 SSH 接入，内置 [pi](https://github.com/earendil-works/pi) 编程智能体、pi-web 浏览器界面、pi-sync 多机配置同步、[herdr](https://herdr.dev/zh-cn/tui/docs/install/) 智能体终端工作区管理器和 tmux。custom 镜像额外预装 [EasyTier](https://github.com/EasyTier/EasyTier) 组网工具、crane 与 tshark。提供 Linux 与 macOS 两套构建：Linux 版缓存跟随 `/root` bind 持久化到宿主机；macOS 版缓存放在容器内 `/cache`，避开 macOS 文件共享的性能开销。
+容器化开发环境镜像，提供 Go / TypeScript / Python 三语言工具链与 SSH 接入，内置 [pi](https://github.com/earendil-works/pi) 编程智能体、pi-web 浏览器界面、pi-sync 多机配置同步、[herdr](https://herdr.dev/zh-cn/tui/docs/install/) 智能体终端工作区管理器、tmux 与 GitHub 官方 CLI（[gh](https://cli.github.com/)）。custom 镜像额外预装 [EasyTier](https://github.com/EasyTier/EasyTier) 组网工具、crane 与 tshark。提供 Linux 与 macOS 两套构建：Linux 版缓存跟随 `/root` bind 持久化到宿主机；macOS 版缓存放在容器内 `/cache`，避开 macOS 文件共享的性能开销。
 
 ## 文件说明
 
@@ -36,6 +36,8 @@ docker compose -f docker-compose.custom.yml up -d --build
 启动后 `ssh root@localhost -p 22222` 进入容器，浏览器访问 `http://localhost:10001` 使用 pi-web（默认密码 `devbox-pi-web`）。`/root` 持久化在 `./data/root`，代码目录为 `./workspace`。
 
 Linux 与 macOS 基础镜像都预装 herdr 和 tmux。通过 SSH 进入容器后执行 `herdr` 或 `tmux` 使用，均不自动启动。herdr 使用官方安装器安装稳定通道最新版，安装到 `/usr/local/bin/herdr`，避免 `/root` 挂载覆盖。
+
+两个基础镜像都预装 GitHub CLI（`gh`），走 GitHub 官方 apt 源 `https://cli.github.com/packages`，版本跟随上游稳定版（比 Debian 13 自带的 2.46 新），安装包自带 bash 补全。`gh auth login` 的凭据存在 `/root/.config/gh`，Linux 版跟随 `./data/root` 持久化，容器重建后不用重新登录；mac 版 `/root` 在容器内，容器删除后需要重新登录。
 
 容器内使用 `devbox` 命令管理服务：`devbox pi-web start` 后台启动 pi-web（日志在 `/root/.pi-web.log`），`devbox pi-web stop` 停止，`devbox pi-kill` 一键清理所有 pi 进程。
 
