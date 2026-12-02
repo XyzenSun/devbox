@@ -1,12 +1,20 @@
 #!/bin/sh
-# devbox 容器内管理工具
-# 容器无 systemd: pi-web 与 easytier-core 以 nohup 后台常驻, 由本工具启停; pi 为前台交互进程, 可能同时存在多个, 提供一键清理
+# devbox 容器与 root 宿主机共用管理工具
+# pi-web 与 easytier-core 以 nohup 后台常驻, 不注册 systemd 服务; pi 为前台交互进程, 提供一键清理
 set -eu
+
+# 宿主机安装器创建的 root 私有配置, 同时供登录 shell 和非登录命令使用.
+# 容器内没有此文件, 继续使用 entrypoint 注入的环境变量.
+if [ -r /etc/devbox/host.env ]; then
+    set -a
+    . /etc/devbox/host.env
+    set +a
+fi
 
 PI_WEB_LOG="/root/.pi-web.log"
 PI_WEB_PORT="${PI_WEB_PORT:-10001}"
 
-# easytier 运行数据固定放 /root 下跟随 bind 持久化, 容器重建不丢配置与日志
+# easytier 运行数据固定放 /root 下, 容器中跟随 bind 持久化, 宿主机中直接保存在本机
 # 配置文件由使用者自行编写, 镜像不预置, 避免网络密钥进入镜像层
 ET_HOME="/root/easytier"
 ET_CONFIG="${ET_HOME}/config/config.toml"
@@ -72,10 +80,10 @@ web_start() {
         exit 1
     fi
     if pgrep -f "${PI_WEB_BIN}( |$)" >/dev/null 2>&1; then
-        echo "pi-web 已在运行, 如需重启请用: devbox web restart"
+        echo "pi-web 已在运行, 如需重启请用: devbox pi-web restart"
         return 0
     fi
-    # nohup 脱离 SSH 会话的 SIGHUP, 容器无 systemd 故以此方式常驻
+    # nohup 脱离 SSH 会话的 SIGHUP, 在容器和宿主机中采用相同的手动启停方式
     # 端口走自定义变量 PI_WEB_PORT 并以 CLI 参数传入, 不依赖 PORT (该变量太常见易与其他程序冲突)
     nohup "$PI_WEB_BIN" --port "$PI_WEB_PORT" >>"$PI_WEB_LOG" 2>&1 &
     web_pid=$!
@@ -115,7 +123,7 @@ web_stop() {
 }
 
 # --- easytier 启停 ---
-# 二进制由 custom 镜像预装, 网络行为完全由配置文件描述, 本工具不解析配置内容
+# 二进制由 custom 镜像或宿主机安装器安装, 网络行为完全由配置文件描述, 本工具不解析配置内容
 
 # PID 文件可能在进程被外部杀死后残留, 因此只在 /proc 中进程存活且进程名匹配时才采信, 否则回退到 pgrep
 et_pid() {
